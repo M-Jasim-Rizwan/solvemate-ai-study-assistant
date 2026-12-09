@@ -1,0 +1,558 @@
+import os
+import re
+import ast
+import operator
+from datetime import datetime
+
+import streamlit as st
+import sympy as sp
+from groq import Groq
+
+# ============================================================
+# SOLVEMATE AI | Single-file Streamlit application
+# ============================================================
+
+st.set_page_config(
+    page_title="SolveMate AI",
+    page_icon="🧠",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# ------------------------- Styling --------------------------
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+    html, body, [class*="css"] {
+        font-family: 'Inter', sans-serif;
+    }
+    .stApp {
+        background:
+          radial-gradient(circle at 10% 0%, rgba(102, 70, 190, .18), transparent 30%),
+          radial-gradient(circle at 90% 10%, rgba(35, 104, 190, .13), transparent 27%),
+          #090D1B;
+        color: #F4F2FF;
+    }
+    [data-testid="stHeader"] { background: rgba(9,13,27,.75); }
+    [data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #11152B 0%, #111026 100%);
+        border-right: 1px solid rgba(167,139,250,.16);
+    }
+    [data-testid="stSidebar"] * { color: #EAE7FF; }
+    .hero {
+        padding: 30px 32px;
+        border-radius: 24px;
+        background: linear-gradient(120deg, rgba(91,58,170,.42), rgba(30,75,140,.28));
+        border: 1px solid rgba(181,157,255,.24);
+        box-shadow: 0 18px 55px rgba(0,0,0,.22);
+        margin-bottom: 22px;
+    }
+    .eyebrow {
+        color: #B9A5FF; font-size: 12px; font-weight: 800;
+        letter-spacing: 2px; text-transform: uppercase;
+    }
+    .hero h1 { font-size: clamp(32px, 5vw, 48px); margin: 8px 0; color: #fff; }
+    .hero p { color: #D7D3F3; font-size: 15px; margin-bottom: 0; }
+    .metric-card, .feature-card, .panel {
+        background: linear-gradient(145deg, rgba(28,32,62,.94), rgba(19,23,45,.94));
+        border: 1px solid rgba(167,139,250,.17);
+        border-radius: 18px;
+        padding: 20px;
+        box-shadow: 0 12px 32px rgba(0,0,0,.16);
+        transition: transform .2s ease, border-color .2s ease;
+    }
+    .feature-card:hover { transform: translateY(-3px); border-color: rgba(167,139,250,.55); }
+    .feature-icon { font-size: 27px; }
+    .feature-title { font-size: 17px; font-weight: 750; margin: 8px 0 5px; color: #fff; }
+    .muted { color: #AAA8C8; font-size: 13px; line-height: 1.6; }
+    .section-title { font-size: 22px; font-weight: 800; margin: 12px 0 14px; color: #F8F7FF; }
+    .stButton > button {
+        border-radius: 12px; border: 1px solid rgba(167,139,250,.30);
+        background: linear-gradient(110deg, #7652D6, #416DD5);
+        color: white; font-weight: 700; min-height: 43px;
+        transition: all .2s ease;
+    }
+    .stButton > button:hover {
+        border-color: #C4B5FD; box-shadow: 0 7px 22px rgba(111,76,210,.28);
+        transform: translateY(-1px); color: white;
+    }
+    .stTextArea textarea, .stTextInput input, .stSelectbox div[data-baseweb="select"] {
+        background: #141A32 !important; color: #F5F3FF !important;
+        border-color: rgba(167,139,250,.25) !important; border-radius: 12px !important;
+    }
+    div[data-testid="stMarkdownContainer"] p { color: #E7E5F5; }
+    div[data-testid="stExpander"] {
+        border: 1px solid rgba(167,139,250,.18);
+        border-radius: 14px; background: rgba(20,25,48,.72);
+    }
+    .small-note { color: #9997B7; font-size: 12px; }
+    hr { border-color: rgba(167,139,250,.15); }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# --------------------- Session state ------------------------
+if "history" not in st.session_state:
+    st.session_state.history = []
+if "saved" not in st.session_state:
+    st.session_state.saved = []
+if "active_page" not in st.session_state:
+    st.session_state.active_page = "Dashboard"
+
+
+# --------------------- API configuration --------------------
+def get_secret(name: str):
+    """Read a secret without displaying it or logging it."""
+    try:
+        value = st.secrets.get(name, None)
+        if value:
+            return value
+    except Exception:
+        pass
+    return os.environ.get(name)
+
+
+def get_client():
+    api_key = get_secret("GROQ_API_KEY")
+    if not api_key:
+        return None
+    try:
+        return Groq(api_key=api_key)
+    except Exception:
+        return None
+
+
+def get_model():
+    return get_secret("GROQ_MODEL") or "openai/gpt-oss-120b"
+
+
+def call_ai(system_prompt: str, user_prompt: str, max_tokens: int = 2200):
+    client = get_client()
+    if client is None:
+        raise RuntimeError(
+            "The application owner has not configured the Groq API key. "
+            "Please try again later."
+        )
+    try:
+        result = client.chat.completions.create(
+            model=get_model(),
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.35,
+            max_tokens=max_tokens,
+        )
+        content = result.choices[0].message.content
+        if not content or not content.strip():
+            raise RuntimeError("The AI returned an empty response. Please try again.")
+        return content.strip()
+    except Exception as exc:
+        message = str(exc).lower()
+        if "rate_limit" in message or "429" in message:
+            raise RuntimeError("The AI service is busy. Please wait a moment and try again.")
+        if "authentication" in message or "401" in message or "403" in message:
+            raise RuntimeError("The application owner's Groq configuration needs attention.")
+        if "model" in message and ("not found" in message or "decommission" in message):
+            raise RuntimeError(
+                "The configured Groq model is unavailable. The application owner "
+                "can update GROQ_MODEL in the deployment secrets."
+            )
+        raise RuntimeError("We couldn't connect to the AI service. Please try again shortly.")
+
+
+# --------------------- Safe SymPy helper ---------------------
+_ALLOWED_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+}
+_ALLOWED_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_ALLOWED_FUNCS = {
+    "sqrt": sp.sqrt, "sin": sp.sin, "cos": sp.cos, "tan": sp.tan,
+    "log": sp.log, "exp": sp.exp, "abs": sp.Abs,
+}
+
+
+def safe_sympy_expression(text: str):
+    """Parse a restricted arithmetic AST; never evaluate arbitrary Python."""
+    text = text.strip().replace("^", "**")
+    if len(text) > 250:
+        raise ValueError("Expression is too long for automatic verification.")
+    tree = ast.parse(text, mode="eval")
+
+    def visit(node):
+        if isinstance(node, ast.Expression):
+            return visit(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return sp.Integer(node.value) if isinstance(node.value, int) else sp.Float(node.value)
+        if isinstance(node, ast.Name):
+            if node.id in _ALLOWED_FUNCS:
+                return _ALLOWED_FUNCS[node.id]
+            if len(node.id) > 2 or not node.id.isalpha():
+                raise ValueError("Use simple variable names such as x, y or z.")
+            return sp.Symbol(node.id)
+        if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_BINOPS:
+            return _ALLOWED_BINOPS[type(node.op)](visit(node.left), visit(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _ALLOWED_UNARY:
+            return _ALLOWED_UNARY[type(node.op)](visit(node.operand))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            func = _ALLOWED_FUNCS.get(node.func.id)
+            if func is None or node.keywords or len(node.args) != 1:
+                raise ValueError("Only supported one-argument math functions are allowed.")
+            return func(visit(node.args[0]))
+        raise ValueError("This expression contains an unsupported operation.")
+
+    return visit(tree)
+
+
+def verify_equation(question: str):
+    """Attempt symbolic verification for a simple equation containing '='."""
+    if "=" not in question:
+        return None
+    try:
+        left_text, right_text = question.split("=", 1)
+        left = safe_sympy_expression(left_text)
+        right = safe_sympy_expression(right_text)
+        symbols = sorted((left - right).free_symbols, key=lambda item: item.name)
+        if len(symbols) != 1:
+            return None
+        variable = symbols[0]
+        solutions = sp.solve(sp.Eq(left, right), variable)
+        return f"SymPy check for {variable}: {sp.pretty(solutions)}"
+    except Exception:
+        return None
+
+
+# ----------------------- Prompt library ---------------------
+MATH_PROMPT = """
+You are SolveMate AI, a patient university-level mathematics tutor.
+Teach rather than merely output an answer. Structure the response with:
+1. Problem understanding
+2. Given information
+3. Relevant formula or concept
+4. Numbered, detailed calculations (do not skip important algebra)
+5. Explanation of why each major step is valid
+6. Final answer clearly marked
+7. Verification/check when possible
+8. One similar practice question (do not reveal its answer unless asked)
+Use correct mathematical notation. If information is missing or ambiguous, say so
+and state any assumption. Never fabricate a verification.
+"""
+PROGRAMMING_PROMPT = """
+You are SolveMate AI, a beginner-friendly programming tutor for Python and C++.
+Explain the core idea first, then provide correct, readable code where appropriate.
+For code explanations, walk through important lines in order. For debugging, identify
+the likely cause, show the corrected code, explain the change, and mention edge cases.
+Do not claim code was executed. Never execute user-submitted code.
+"""
+PRACTICE_PROMPT = """
+You are SolveMate AI, an educational assessment designer. Create exactly the requested
+number of questions at the requested level and topic. Use the requested question type.
+For MCQs provide four options (A-D) and one correct answer. Put the answer key and
+brief explanations in a separate clearly labelled section after all questions so the
+learner can attempt them first. Ensure questions are unambiguous and correct.
+"""
+CONCEPT_PROMPT = """
+You are SolveMate AI, a patient university tutor. Explain the requested concept in
+simple English, starting with intuition and prerequisites. Include a clear definition,
+step-by-step explanation, a worked example, a real-world application, common mistakes,
+a short summary, and three follow-up questions. Match the learner's selected level.
+"""
+
+
+def add_history(module, question, answer):
+    st.session_state.history.insert(
+        0,
+        {
+            "module": module,
+            "question": question,
+            "answer": answer,
+            "time": datetime.now().strftime("%d %b %Y, %I:%M %p"),
+        },
+    )
+    st.session_state.history = st.session_state.history[:30]
+
+
+def render_answer(answer, key):
+    st.markdown("### Your learning solution")
+    st.markdown(answer)
+    if st.button("☆ Save this solution", key=f"save_{key}"):
+        st.session_state.saved.insert(0, answer)
+        st.success("Solution saved for this session.")
+
+
+def run_ai_form(module, prompt, user_prompt, key, max_tokens=2200):
+    if not user_prompt.strip():
+        st.warning("Please enter a question or topic first.")
+        return
+    with st.spinner("SolveMate AI is preparing your learning response..."):
+        try:
+            answer = call_ai(prompt, user_prompt, max_tokens=max_tokens)
+            add_history(module, user_prompt, answer)
+            render_answer(answer, key)
+            return answer
+        except RuntimeError as error:
+            st.error(str(error))
+            return None
+
+
+# ------------------------- Sidebar --------------------------
+with st.sidebar:
+    st.markdown("## 🧠 SolveMate AI")
+    st.caption("Understand the Concept. Master the Solution.")
+    st.markdown("---")
+    pages = [
+        "Dashboard",
+        "AI Math Solver",
+        "Programming Tutor",
+        "Practice Generator",
+        "Concept Explainer",
+        "Study History",
+    ]
+    selected_page = st.radio(
+        "NAVIGATION",
+        pages,
+        index=pages.index(st.session_state.active_page)
+        if st.session_state.active_page in pages else 0,
+    )
+    st.session_state.active_page = selected_page
+    st.markdown("---")
+    st.markdown("**Learning workspace**")
+    st.caption(f"📚 {len(st.session_state.history)} recent activities")
+    st.caption(f"⭐ {len(st.session_state.saved)} saved solutions")
+    if st.button("Clear session history", use_container_width=True):
+        st.session_state.history = []
+        st.session_state.saved = []
+        st.rerun()
+    st.markdown("---")
+    st.markdown(
+        '<p class="small-note">AI can make mistakes. Verify important academic work '
+        'and use explanations to build understanding.</p>',
+        unsafe_allow_html=True,
+    )
+
+
+# -------------------------- Header --------------------------
+st.markdown(
+    """
+    <div class="hero">
+      <div class="eyebrow">YOUR PERSONAL AI LEARNING COMPANION</div>
+      <h1>Learn smarter with <span style="color:#B9A5FF">SolveMate AI.</span></h1>
+      <p>Explore mathematics, understand code, practise concepts and build confidence — one step at a time.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# ------------------------- Dashboard ------------------------
+if selected_page == "Dashboard":
+    st.markdown('<div class="section-title">Your learning dashboard</div>', unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(
+            f'<div class="metric-card"><div class="muted">Recent activities</div>'
+            f'<div style="font-size:30px;font-weight:800">{len(st.session_state.history)}</div>'
+            f'<div class="muted">This session</div></div>', unsafe_allow_html=True
+        )
+    with c2:
+        st.markdown(
+            f'<div class="metric-card"><div class="muted">Saved solutions</div>'
+            f'<div style="font-size:30px;font-weight:800">{len(st.session_state.saved)}</div>'
+            f'<div class="muted">This session</div></div>', unsafe_allow_html=True
+        )
+    with c3:
+        st.markdown(
+            '<div class="metric-card"><div class="muted">Learning modes</div>'
+            '<div style="font-size:30px;font-weight:800">05</div>'
+            '<div class="muted">Ready to explore</div></div>', unsafe_allow_html=True
+        )
+
+    st.markdown('<div class="section-title">Explore your workspace</div>', unsafe_allow_html=True)
+    feature_cols = st.columns(2)
+    cards = [
+        ("🧮", "AI Math Solver", "Detailed solutions for calculus, algebra, linear algebra and statistics.", "AI Math Solver"),
+        ("💻", "Programming Tutor", "Understand Python and C++ with explanations and debugging.", "Programming Tutor"),
+        ("🎯", "Practice Generator", "Create quizzes, numerical questions and coding exercises.", "Practice Generator"),
+        ("✨", "Concept Explainer", "Learn difficult topics from the ground up.", "Concept Explainer"),
+    ]
+    for index, (icon, title, description, target) in enumerate(cards):
+        with feature_cols[index % 2]:
+            st.markdown(
+                f'<div class="feature-card"><div class="feature-icon">{icon}</div>'
+                f'<div class="feature-title">{title}</div><div class="muted">{description}</div></div>',
+                unsafe_allow_html=True,
+            )
+            if st.button(f"Open {title}", key=f"open_{index}", use_container_width=True):
+                st.session_state.active_page = target
+                st.rerun()
+
+    st.markdown('<div class="section-title">Quick question</div>', unsafe_allow_html=True)
+    quick_question = st.text_area(
+        "What would you like help with today?",
+        placeholder="Example: Explain eigenvalues and eigenvectors with a simple example...",
+        key="quick_question",
+        height=100,
+    )
+    quick_mode = st.selectbox(
+        "Choose a learning mode",
+        ["AI Math Solver", "Programming Tutor", "Concept Explainer"],
+        key="quick_mode",
+    )
+    if st.button("Start learning →", key="quick_submit", use_container_width=True):
+        if not quick_question.strip():
+            st.warning("Enter a question first.")
+        else:
+            prompt_map = {
+                "AI Math Solver": MATH_PROMPT,
+                "Programming Tutor": PROGRAMMING_PROMPT,
+                "Concept Explainer": CONCEPT_PROMPT,
+            }
+            answer = run_ai_form(
+                quick_mode, prompt_map[quick_mode], quick_question, "quick_answer"
+            )
+
+
+# ------------------------ Math Solver ----------------------
+elif selected_page == "AI Math Solver":
+    st.markdown('<div class="section-title">🧮 AI Math Solver</div>', unsafe_allow_html=True)
+    st.write("Work through a mathematics problem with detailed explanations and optional symbolic verification.")
+    topic = st.selectbox(
+        "Mathematics area",
+        ["General mathematics", "Algebra", "Quadratic equations", "Differentiation",
+         "Integration", "Multivariable calculus", "Linear algebra", "Matrices and determinants",
+         "Vectors and vector spaces", "Statistics and probability"],
+    )
+    math_question = st.text_area(
+        "Enter your mathematics question",
+        placeholder="Example: Solve 2*x + 5 = 17 and explain every step.",
+        height=130,
+        key="math_question",
+    )
+    st.caption("Tip: Use * for multiplication, ** for powers and sqrt(x) for square roots when writing equations.")
+    if st.button("Solve my problem", key="math_submit", use_container_width=True):
+        if not math_question.strip():
+            st.warning("Please enter a mathematics question.")
+        else:
+            full_question = f"Mathematics area: {topic}\nQuestion: {math_question}"
+            with st.spinner("Working through the mathematics..."):
+                try:
+                    answer = call_ai(MATH_PROMPT, full_question)
+                    add_history("AI Math Solver", full_question, answer)
+                    render_answer(answer, "math")
+                    verification = verify_equation(math_question)
+                    if verification:
+                        with st.expander("SymPy symbolic verification"):
+                            st.code(verification)
+                    else:
+                        st.info("Automatic SymPy verification was not available for this input. The AI explanation is not a symbolic proof.")
+                except RuntimeError as error:
+                    st.error(str(error))
+
+
+# --------------------- Programming Tutor -------------------
+elif selected_page == "Programming Tutor":
+    st.markdown('<div class="section-title">💻 AI Programming Tutor</div>', unsafe_allow_html=True)
+    st.write("Understand programming concepts, generate code and learn how to debug errors.")
+    language = st.selectbox("Programming language", ["Python", "C++"])
+    task = st.selectbox(
+        "What do you need?",
+        ["Explain a concept", "Explain code line by line", "Generate a program",
+         "Debug an error", "Explain an algorithm", "Improve my code"],
+    )
+    programming_input = st.text_area(
+        "Describe your task or paste your code",
+        placeholder="Paste code or describe what you want to learn...",
+        height=190,
+        key="programming_input",
+    )
+    level = st.select_slider("Your experience level", options=["Beginner", "Intermediate", "Advanced"])
+    if st.button("Ask programming tutor", key="programming_submit", use_container_width=True):
+        user_prompt = (
+            f"Language: {language}\nTask: {task}\nStudent level: {level}\n\n"
+            f"Student request/code:\n{programming_input}"
+        )
+        run_ai_form("Programming Tutor", PROGRAMMING_PROMPT, user_prompt, "programming", 2600)
+
+
+# ---------------------- Practice Generator ------------------
+elif selected_page == "Practice Generator":
+    st.markdown('<div class="section-title">🎯 AI Practice Generator</div>', unsafe_allow_html=True)
+    st.write("Create a focused practice set and check your understanding.")
+    subject = st.selectbox(
+        "Subject",
+        ["Mathematics", "Linear Algebra", "Calculus", "Statistics", "Python Programming", "C++ Programming"],
+    )
+    practice_topic = st.text_input("Topic", placeholder="Example: Matrix multiplication")
+    question_type = st.selectbox(
+        "Question type",
+        ["Multiple-choice questions", "Short questions", "Numerical problems",
+         "Programming exercises", "Conceptual questions"],
+    )
+    difficulty = st.select_slider("Difficulty", options=["Beginner", "Intermediate", "Advanced"])
+    count = st.slider("Number of questions", min_value=3, max_value=10, value=5)
+    if st.button("Generate practice set", key="practice_submit", use_container_width=True):
+        practice_request = (
+            f"Subject: {subject}\nTopic: {practice_topic}\nQuestion type: {question_type}\n"
+            f"Difficulty: {difficulty}\nNumber of questions: exactly {count}."
+        )
+        run_ai_form("Practice Generator", PRACTICE_PROMPT, practice_request, "practice", 3000)
+
+
+# ----------------------- Concept Explainer ------------------
+elif selected_page == "Concept Explainer":
+    st.markdown('<div class="section-title">✨ AI Concept Explainer</div>', unsafe_allow_html=True)
+    st.write("Break down a difficult topic into understandable pieces.")
+    concept = st.text_input("What topic do you want to understand?", placeholder="Example: Singular Value Decomposition")
+    concept_subject = st.selectbox(
+        "Subject area",
+        ["Mathematics", "Data Science", "Artificial Intelligence", "Programming", "Computer Science", "Other"],
+    )
+    concept_level = st.select_slider("Explanation level", options=["Beginner", "Intermediate", "Advanced"])
+    context = st.text_area(
+        "Anything specific you want included? (optional)",
+        placeholder="Example: Include a real-world data science example.",
+        height=90,
+    )
+    if st.button("Explain this concept", key="concept_submit", use_container_width=True):
+        concept_request = (
+            f"Topic: {concept}\nSubject: {concept_subject}\nLevel: {concept_level}\n"
+            f"Additional request: {context or 'None'}"
+        )
+        run_ai_form("Concept Explainer", CONCEPT_PROMPT, concept_request, "concept", 2600)
+
+
+# ------------------------- Study History --------------------
+elif selected_page == "Study History":
+    st.markdown('<div class="section-title">📚 Your study history</div>', unsafe_allow_html=True)
+    st.caption("This history is stored in the current Streamlit session only. It is not permanent storage.")
+    tab_recent, tab_saved = st.tabs(["Recent activity", "Saved solutions"])
+    with tab_recent:
+        if not st.session_state.history:
+            st.info("Your recent questions will appear here.")
+        for i, item in enumerate(st.session_state.history):
+            with st.expander(f"{item['module']} · {item['time']}"):
+                st.markdown("**Your question**")
+                st.write(item["question"])
+                st.markdown("**SolveMate AI response**")
+                st.markdown(item["answer"])
+    with tab_saved:
+        if not st.session_state.saved:
+            st.info("You haven't saved any solutions in this session yet.")
+        for i, saved_answer in enumerate(st.session_state.saved):
+            with st.expander(f"Saved solution {i + 1}"):
+                st.markdown(saved_answer)
+
+# --------------------------- Footer --------------------------
+st.markdown("---")
+st.markdown(
+    '<p class="small-note" style="text-align:center;">SolveMate AI · Learn with clarity. '
+    'Practice with confidence. · Session data is temporary.</p>',
+    unsafe_allow_html=True,
+)
