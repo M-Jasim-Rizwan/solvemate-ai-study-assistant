@@ -7,9 +7,10 @@ from datetime import datetime
 import streamlit as st
 import sympy as sp
 from groq import Groq
+from supabase import Client, create_client
 
 # ============================================================
-# SOLVEMATE AI | Single-file Streamlit application
+# SOLVEMATE AI | Streamlit application with Supabase Auth
 # ============================================================
 
 st.set_page_config(
@@ -101,9 +102,13 @@ if "saved" not in st.session_state:
     st.session_state.saved = []
 if "active_page" not in st.session_state:
     st.session_state.active_page = "Dashboard"
+if "user" not in st.session_state:
+    st.session_state.user = None
+if "supabase_session" not in st.session_state:
+    st.session_state.supabase_session = None
 
 
-# --------------------- API configuration --------------------
+# --------------------- Secrets & Clients --------------------
 def get_secret(name: str):
     """Read a secret without displaying it or logging it."""
     try:
@@ -113,6 +118,25 @@ def get_secret(name: str):
     except Exception:
         pass
     return os.environ.get(name)
+
+
+def get_supabase_client() -> Client | None:
+    url = get_secret("SUPABASE_URL")
+    key = get_secret("SUPABASE_KEY")
+    if not url or not key:
+        return None
+    try:
+        client = create_client(url, key)
+        # Restore existing session if available
+        sess = st.session_state.get("supabase_session")
+        if sess and getattr(sess, "access_token", None) and getattr(sess, "refresh_token", None):
+            try:
+                client.auth.set_session(sess.access_token, sess.refresh_token)
+            except Exception:
+                pass
+        return client
+    except Exception:
+        return None
 
 
 def get_client():
@@ -162,6 +186,87 @@ def call_ai(system_prompt: str, user_prompt: str, max_tokens: int = 2200):
                 "can update GROQ_MODEL in the deployment secrets."
             )
         raise RuntimeError("We couldn't connect to the AI service. Please try again shortly.")
+
+
+# --------------------- Auth Screen --------------------------
+def render_auth_screen(sb: Client | None):
+    st.markdown(
+        """
+        <div class="hero">
+          <div class="eyebrow">SOLVEMATE AI · ACCOUNT ACCESS</div>
+          <h1>Sign in to <span style="color:#B9A5FF">SolveMate AI.</span></h1>
+          <p>Log in or create an account to access math solving, programming help, practice sets, and concept explanations.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if sb is None:
+        st.error(
+            "Supabase credentials missing hain. `.streamlit/secrets.toml` mein "
+            "`SUPABASE_URL` aur `SUPABASE_KEY` check karein."
+        )
+        return
+
+    tab_login, tab_signup = st.tabs(["Login", "Sign Up"])
+
+    with tab_login:
+        with st.form("login_form"):
+            email = st.text_input("Email", placeholder="student@example.com")
+            password = st.text_input("Password", type="password", placeholder="Enter your password")
+            submitted = st.form_submit_button("Login", use_container_width=True)
+
+        if submitted:
+            if not email.strip() or not password.strip():
+                st.warning("Email aur password dono enter karein.")
+            else:
+                try:
+                    res = sb.auth.sign_in_with_password(
+                        {"email": email.strip(), "password": password}
+                    )
+                    if res and res.user:
+                        st.session_state.user = res.user
+                        st.session_state.supabase_session = res.session
+                        st.success("Successfully logged in!")
+                        st.rerun()
+                    else:
+                        st.error("Login fail ho gaya. Credentials check karein.")
+                except Exception as exc:
+                    st.error(f"Login error: {exc}")
+
+    with tab_signup:
+        with st.form("signup_form"):
+            new_email = st.text_input("Email", key="signup_email", placeholder="student@example.com")
+            new_password = st.text_input(
+                "Password (min 6 characters)",
+                type="password",
+                key="signup_password",
+                placeholder="Create a strong password",
+            )
+            signup_submitted = st.form_submit_button("Create Account", use_container_width=True)
+
+        if signup_submitted:
+            if not new_email.strip() or len(new_password) < 6:
+                st.warning("Valid email aur kam az kam 6 characters ka password enter karein.")
+            else:
+                try:
+                    res = sb.auth.sign_up(
+                        {"email": new_email.strip(), "password": new_password}
+                    )
+                    if res and res.session and res.user:
+                        st.session_state.user = res.user
+                        st.session_state.supabase_session = res.session
+                        st.success("Account ban gaya aur aap login ho gaye hain!")
+                        st.rerun()
+                    elif res and res.user:
+                        st.info(
+                            "Account create ho gaya hai. Agar Supabase mein email confirmation on hai "
+                            "toh inbox check kar ke email verify karein, phir Login tab se sign in karein."
+                        )
+                    else:
+                        st.error("Sign up complete nahi ho saka.")
+                except Exception as exc:
+                    st.error(f"Sign up error: {exc}")
 
 
 # --------------------- Safe SymPy helper ---------------------
@@ -227,7 +332,6 @@ def verify_equation(question: str):
         return f"SymPy check for {variable}: {sp.pretty(solutions)}"
     except Exception:
         return None
-
 
 
 MATH_PROMPT = """
@@ -339,7 +443,6 @@ Never fabricate examples or facts.
 """
 
 
-
 def add_history(module, question, answer):
     st.session_state.history.insert(
         0,
@@ -353,11 +456,9 @@ def add_history(module, question, answer):
     st.session_state.history = st.session_state.history[:30]
 
 
-
 def render_answer(answer, key):
     st.markdown("### Your learning solution")
 
-    # Separate valid display-math blocks from normal text
     parts = re.split(
         r'(\$\$.*?\$\$|\\\[.*?\\\])',
         answer,
@@ -370,7 +471,6 @@ def render_answer(answer, key):
         if not part:
             continue
 
-        # Render display mathematics
         if part.startswith("$$") and part.endswith("$$"):
             formula = part[2:-2].strip()
             st.latex(formula)
@@ -385,7 +485,6 @@ def render_answer(answer, key):
     if st.button("☆ Save this solution", key=f"save_{key}"):
         st.session_state.saved.insert(0, answer)
         st.success("Solution saved for this session.")
-
 
 
 def run_ai_form(module, prompt, user_prompt, key, max_tokens=2200):
@@ -403,10 +502,28 @@ def run_ai_form(module, prompt, user_prompt, key, max_tokens=2200):
             return None
 
 
+# --------------------- Auth Gate ----------------------------
+supabase_client = get_supabase_client()
+if st.session_state.user is None:
+    render_auth_screen(supabase_client)
+    st.stop()
+
+
 # ------------------------- Sidebar --------------------------
 with st.sidebar:
     st.markdown("## 🧠 SolveMate AI")
     st.caption("Understand the Concept. Master the Solution.")
+    user_email = getattr(st.session_state.user, "email", None) or "Authenticated User"
+    st.caption(f"👤 {user_email}")
+    if st.button("Log out", use_container_width=True):
+        try:
+            if supabase_client is not None:
+                supabase_client.auth.sign_out()
+        except Exception:
+            pass
+        st.session_state.user = None
+        st.session_state.supabase_session = None
+        st.rerun()
     st.markdown("---")
     pages = [
         "Dashboard",
@@ -515,7 +632,7 @@ if selected_page == "Dashboard":
                 "Programming Tutor": PROGRAMMING_PROMPT,
                 "Concept Explainer": CONCEPT_PROMPT,
             }
-            answer = run_ai_form(
+            run_ai_form(
                 quick_mode, prompt_map[quick_mode], quick_question, "quick_answer"
             )
 
@@ -643,18 +760,18 @@ elif selected_page == "Study History":
                 st.write(item["question"])
                 st.markdown("**SolveMate AI response**")
                 render_answer(
-    item["answer"],
-    f"history_{i}"
-)
+                    item["answer"],
+                    f"history_{i}"
+                )
     with tab_saved:
         if not st.session_state.saved:
             st.info("You haven't saved any solutions in this session yet.")
         for i, saved_answer in enumerate(st.session_state.saved):
             with st.expander(f"Saved solution {i + 1}"):
                 render_answer(
-    saved_answer,
-    f"saved_{i}"
-)
+                    saved_answer,
+                    f"saved_{i}"
+                )
 
 # --------------------------- Footer --------------------------
 st.markdown("---")
