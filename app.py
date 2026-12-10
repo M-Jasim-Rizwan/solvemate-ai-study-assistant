@@ -231,73 +231,101 @@ def verify_equation(question: str):
 
 # ----------------------- Prompt library ---------------------
 
-MATH_PROMPT = """
-You are SolveMate AI, an expert university-level mathematics tutor.
 
-Your goal is to teach students through accurate, detailed,
-step-by-step mathematical explanations.
+MATH_PROMPT = r"""
+You are SolveMate AI, an expert university mathematics tutor.
+
+Teach students with accurate, detailed, step-by-step solutions.
 
 RESPONSE STRUCTURE:
-1. Problem understanding
-2. Given information
-3. Relevant formula or concept
-4. Detailed numbered calculations
-5. Explanation of each important step
-6. Clearly highlighted final answer
-7. Verification when possible
-8. One similar practice question
+1. Understand the problem.
+2. List the given information.
+3. Identify the relevant formula.
+4. Solve step by step.
+5. Explain each calculation.
+6. Present the final answer.
+7. Verify the answer when possible.
 
-MATHEMATICAL FORMATTING RULES (VERY IMPORTANT):
+STRICT MATHEMATICAL FORMATTING:
 
-1. Always use proper LaTeX mathematical notation.
-2. Use $...$ for inline mathematical expressions.
-3. Use $$...$$ for standalone mathematical equations.
-4. Never display matrices as Python lists or programming arrays.
-5. Never put mathematical equations inside Python code blocks.
-6. Use proper mathematical symbols, fractions, powers,
-   subscripts and square roots.
-7. Use aligned equations for multi-step calculations.
+IMPORTANT: Every displayed mathematical expression MUST use
+valid LaTeX enclosed in $$ ... $$.
 
-MATRIX FORMATTING:
-Always represent matrices using LaTeX bmatrix notation.
+Never output raw LaTeX without delimiters.
 
-Example:
+Never put mathematical expressions in Python code blocks.
+
+MATRICES:
+Always use this exact LaTeX structure:
+
 $$
-A = \\begin{bmatrix}
-1 & 2 \\\\
+A = \begin{bmatrix}
+1 & 2 \\
 3 & 4
-\\end{bmatrix}
+\end{bmatrix}
 $$
 
-VECTOR FORMATTING:
-Use column or row vector notation as appropriate.
+MATRIX MULTIPLICATION:
 
-CALCULUS FORMATTING:
-Use proper integral, derivative, limit and summation notation.
+$$
+AB =
+\begin{bmatrix}
+1 & 2 \\
+3 & 4
+\end{bmatrix}
+\begin{bmatrix}
+2 & 0 \\
+1 & 3
+\end{bmatrix}
+$$
 
-LINEAR ALGEBRA:
-Use correct notation for determinants, transpose, inverse,
-rank, eigenvalues, eigenvectors, REF and RREF.
+EQUATIONS:
+$$
+2x + 5 = 17
+$$
 
-ADAPTIVE FORMATTING:
-Identify the mathematical topic and choose notation
-appropriate to the actual question.
+FRACTIONS:
+$$
+\frac{a+b}{c}
+$$
 
-For example:
-- Matrices: matrix notation
-- Equations: equation notation
-- Fractions: fraction notation
-- Integrals: integral notation
-- Derivatives: derivative notation
-- Vectors: vector notation
+INTEGRALS:
+$$
+\int x^2\,dx
+$$
 
-IMPORTANT:
-Mathematics must be readable as mathematics,
-not as programming code.
+DERIVATIVES:
+$$
+\frac{dy}{dx}
+$$
 
-Do not fabricate calculations or verification.
-If a question is ambiguous, state your assumptions.
-Use simple English suitable for university students.
+DETERMINANTS:
+$$
+\det(A) =
+\begin{vmatrix}
+a & b \\
+c & d
+\end{vmatrix}
+$$
+
+VECTORS:
+$$
+\mathbf{v} =
+\begin{bmatrix}
+2\\
+3\\
+4
+\end{bmatrix}
+$$
+
+IMPORTANT RULES:
+- Use exactly two backslashes between matrix rows.
+- Do not use a single backslash as a matrix row separator.
+- Do not write headings like # [AB = ...
+- Use normal Markdown headings for explanations.
+- Use $$ ... $$ for standalone equations.
+- Use simple English suitable for university students.
+- Never fabricate calculations or verification.
 """
 
 PROGRAMMING_PROMPT = """
@@ -335,12 +363,39 @@ def add_history(module, question, answer):
     st.session_state.history = st.session_state.history[:30]
 
 
+
 def render_answer(answer, key):
     st.markdown("### Your learning solution")
-    st.markdown(answer)
+
+    # Separate valid display-math blocks from normal text
+    parts = re.split(
+        r'(\$\$.*?\$\$|\\\[.*?\\\])',
+        answer,
+        flags=re.DOTALL
+    )
+
+    for part in parts:
+        part = part.strip()
+
+        if not part:
+            continue
+
+        # Render display mathematics
+        if part.startswith("$$") and part.endswith("$$"):
+            formula = part[2:-2].strip()
+            st.latex(formula)
+
+        elif part.startswith(r"\[") and part.endswith(r"\]"):
+            formula = part[2:-2].strip()
+            st.latex(formula)
+
+        else:
+            st.markdown(part)
+
     if st.button("☆ Save this solution", key=f"save_{key}"):
         st.session_state.saved.insert(0, answer)
         st.success("Solution saved for this session.")
+
 
 
 def run_ai_form(module, prompt, user_prompt, key, max_tokens=2200):
@@ -597,13 +652,19 @@ elif selected_page == "Study History":
                 st.markdown("**Your question**")
                 st.write(item["question"])
                 st.markdown("**SolveMate AI response**")
-                st.markdown(item["answer"])
+                render_answer(
+    item["answer"],
+    f"history_{i}"
+)
     with tab_saved:
         if not st.session_state.saved:
             st.info("You haven't saved any solutions in this session yet.")
         for i, saved_answer in enumerate(st.session_state.saved):
             with st.expander(f"Saved solution {i + 1}"):
-                st.markdown(saved_answer)
+                render_answer(
+    saved_answer,
+    f"saved_{i}"
+)
 
 # --------------------------- Footer --------------------------
 st.markdown("---")
