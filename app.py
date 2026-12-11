@@ -106,6 +106,10 @@ if "user" not in st.session_state:
     st.session_state.user = None
 if "supabase_session" not in st.session_state:
     st.session_state.supabase_session = None
+if "db_loaded_for" not in st.session_state:
+    st.session_state.db_loaded_for = None
+if "last_result" not in st.session_state:
+    st.session_state.last_result = None
 
 
 # --------------------- Secrets & Clients --------------------
@@ -127,7 +131,6 @@ def get_supabase_client() -> Client | None:
         return None
     try:
         client = create_client(url, key)
-        # Restore existing session if available
         sess = st.session_state.get("supabase_session")
         if sess and getattr(sess, "access_token", None) and getattr(sess, "refresh_token", None):
             try:
@@ -137,6 +140,81 @@ def get_supabase_client() -> Client | None:
         return client
     except Exception:
         return None
+
+
+# ---------------- Supabase Study Logs DB -------------------
+def get_user_id() -> str | None:
+    user = st.session_state.get("user")
+    if isinstance(user, dict):
+        return user.get("id")
+    return getattr(user, "id", None)
+
+
+def save_study_log(
+    sb: Client | None,
+    user_id: str | None,
+    mode: str,
+    prompt: str,
+    response: str,
+    is_saved: bool = False,
+):
+    if sb is None or not user_id:
+        return None
+    try:
+        res = (
+            sb.table("study_logs")
+            .insert(
+                {
+                    "user_id": user_id,
+                    "mode": mode,
+                    "prompt": prompt,
+                    "response": response,
+                    "is_saved": is_saved,
+                }
+            )
+            .execute()
+        )
+        return res.data[0] if res.data else None
+    except Exception as exc:
+        st.warning(f"Supabase DB error: {exc}")
+        return None
+
+
+def fetch_study_logs(sb: Client | None, user_id: str | None) -> list[dict]:
+    if sb is None or not user_id:
+        return []
+    try:
+        res = (
+            sb.table("study_logs")
+            .select("*")
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .limit(30)
+            .execute()
+        )
+        return res.data or []
+    except Exception:
+        return []
+
+
+def set_log_saved_status(sb: Client | None, log_id: str | None, is_saved: bool) -> bool:
+    if sb is None or not log_id:
+        return False
+    try:
+        sb.table("study_logs").update({"is_saved": is_saved}).eq("id", log_id).execute()
+        return True
+    except Exception as exc:
+        st.warning(f"Supabase update error: {exc}")
+        return False
+
+
+def clear_user_study_logs(sb: Client | None, user_id: str | None):
+    if sb is None or not user_id:
+        return
+    try:
+        sb.table("study_logs").delete().eq("user_id", user_id).execute()
+    except Exception:
+        pass
 
 
 def get_client():
@@ -227,6 +305,8 @@ def render_auth_screen(sb: Client | None):
                     if res and res.user:
                         st.session_state.user = res.user
                         st.session_state.supabase_session = res.session
+                        st.session_state.db_loaded_for = None
+                        st.session_state.last_result = None
                         st.success("Successfully logged in!")
                         st.rerun()
                     else:
@@ -256,6 +336,8 @@ def render_auth_screen(sb: Client | None):
                     if res and res.session and res.user:
                         st.session_state.user = res.user
                         st.session_state.supabase_session = res.session
+                        st.session_state.db_loaded_for = None
+                        st.session_state.last_result = None
                         st.success("Account ban gaya aur aap login ho gaye hain!")
                         st.rerun()
                     elif res and res.user:
@@ -443,20 +525,31 @@ Never fabricate examples or facts.
 """
 
 
-def add_history(module, question, answer):
-    st.session_state.history.insert(
-        0,
-        {
-            "module": module,
-            "question": question,
-            "answer": answer,
-            "time": datetime.now().strftime("%d %b %Y, %I:%M %p"),
-        },
-    )
+def add_history(sb: Client | None, module: str, question: str, answer: str):
+    created = save_study_log(sb, get_user_id(), module, question, answer, is_saved=False)
+    entry = {
+        "id": created.get("id") if isinstance(created, dict) else None,
+        "module": module,
+        "question": question,
+        "answer": answer,
+        "is_saved": False,
+        "time": datetime.now().strftime("%d %b %Y, %I:%M %p"),
+    }
+    st.session_state.history.insert(0, entry)
     st.session_state.history = st.session_state.history[:30]
+    return entry
 
 
-def render_answer(answer, key):
+def render_answer(
+    answer,
+    key,
+    sb: Client | None = None,
+    log_id: str | None = None,
+    module: str = "Study",
+    question: str = "",
+    verification: str | None = None,
+    show_sympy_note: bool = False,
+):
     st.markdown("### Your learning solution")
 
     parts = re.split(
@@ -467,36 +560,106 @@ def render_answer(answer, key):
 
     for part in parts:
         part = part.strip()
-
         if not part:
             continue
-
         if part.startswith("$$") and part.endswith("$$"):
-            formula = part[2:-2].strip()
-            st.latex(formula)
-
+            st.latex(part[2:-2].strip())
         elif part.startswith(r"\[") and part.endswith(r"\]"):
-            formula = part[2:-2].strip()
-            st.latex(formula)
-
+            st.latex(part[2:-2].strip())
         else:
             st.markdown(part)
 
-    if st.button("☆ Save this solution", key=f"save_{key}"):
-        st.session_state.saved.insert(0, answer)
-        st.success("Solution saved for this session.")
+    if verification:
+        with st.expander("SymPy symbolic verification"):
+            st.code(verification)
+    elif show_sympy_note:
+        st.info("Automatic SymPy verification was not available for this input. The AI explanation is not a symbolic proof.")
+
+    already_saved = any(
+        (isinstance(item, dict) and ((log_id and item.get("id") == log_id) or item.get("answer") == answer))
+        for item in st.session_state.saved
+    )
+
+    btn_label = "★ Saved in account" if already_saved else "☆ Save this solution"
+    if st.button(btn_label, key=f"save_{key}"):
+        target_id = log_id
+        if target_id:
+            set_log_saved_status(sb, target_id, True)
+        elif sb is not None and get_user_id():
+            created = save_study_log(
+                sb, get_user_id(), module, question or "Saved solution", answer, is_saved=True
+            )
+            if isinstance(created, dict) and created.get("id"):
+                target_id = created.get("id")
+
+        if not already_saved:
+            st.session_state.saved.insert(
+                0,
+                {
+                    "id": target_id,
+                    "module": module,
+                    "question": question,
+                    "answer": answer,
+                },
+            )
+        for h_item in st.session_state.history:
+            if (target_id and h_item.get("id") == target_id) or h_item.get("answer") == answer:
+                h_item["is_saved"] = True
+
+        st.rerun()
 
 
-def run_ai_form(module, prompt, user_prompt, key, max_tokens=2200):
+def store_last_result(
+    module: str,
+    question: str,
+    answer: str,
+    log_id: str | None,
+    key: str,
+    verification: str | None = None,
+    show_sympy_note: bool = False,
+):
+    st.session_state.last_result = {
+        "module": module,
+        "question": question,
+        "answer": answer,
+        "log_id": log_id,
+        "key": key,
+        "verification": verification,
+        "show_sympy_note": show_sympy_note,
+    }
+
+
+def render_last_result_if_matching(sb: Client | None, module: str):
+    last = st.session_state.get("last_result")
+    if isinstance(last, dict) and last.get("module") == module:
+        render_answer(
+            answer=last["answer"],
+            key=last["key"],
+            sb=sb,
+            log_id=last.get("log_id"),
+            module=last["module"],
+            question=last.get("question", ""),
+            verification=last.get("verification"),
+            show_sympy_note=bool(last.get("show_sympy_note", False)),
+        )
+
+
+def run_ai_form(sb: Client | None, module, prompt, user_prompt, key, max_tokens=2200):
     if not user_prompt.strip():
         st.warning("Please enter a question or topic first.")
-        return
+        return None
     with st.spinner("SolveMate AI is preparing your learning response..."):
         try:
             answer = call_ai(prompt, user_prompt, max_tokens=max_tokens)
-            add_history(module, user_prompt, answer)
-            render_answer(answer, key)
-            return answer
+            entry = add_history(sb, module, user_prompt, answer)
+            store_last_result(
+                module=module,
+                question=user_prompt,
+                answer=answer,
+                log_id=entry.get("id"),
+                key=key,
+            )
+            return entry
         except RuntimeError as error:
             st.error(str(error))
             return None
@@ -507,6 +670,32 @@ supabase_client = get_supabase_client()
 if st.session_state.user is None:
     render_auth_screen(supabase_client)
     st.stop()
+
+current_user_id = get_user_id()
+if current_user_id and st.session_state.get("db_loaded_for") != current_user_id:
+    logs = fetch_study_logs(supabase_client, current_user_id)
+    st.session_state.history = [
+        {
+            "id": row.get("id"),
+            "module": row.get("mode", "Study"),
+            "question": row.get("prompt", ""),
+            "answer": row.get("response", ""),
+            "is_saved": bool(row.get("is_saved", False)),
+            "time": str(row.get("created_at", ""))[:16].replace("T", " "),
+        }
+        for row in logs
+    ]
+    st.session_state.saved = [
+        {
+            "id": row.get("id"),
+            "module": row.get("mode", "Study"),
+            "question": row.get("prompt", ""),
+            "answer": row.get("response", ""),
+        }
+        for row in logs
+        if row.get("is_saved")
+    ]
+    st.session_state.db_loaded_for = current_user_id
 
 
 # ------------------------- Sidebar --------------------------
@@ -523,6 +712,10 @@ with st.sidebar:
             pass
         st.session_state.user = None
         st.session_state.supabase_session = None
+        st.session_state.db_loaded_for = None
+        st.session_state.last_result = None
+        st.session_state.history = []
+        st.session_state.saved = []
         st.rerun()
     st.markdown("---")
     pages = [
@@ -545,8 +738,10 @@ with st.sidebar:
     st.caption(f"📚 {len(st.session_state.history)} recent activities")
     st.caption(f"⭐ {len(st.session_state.saved)} saved solutions")
     if st.button("Clear session history", use_container_width=True):
+        clear_user_study_logs(supabase_client, get_user_id())
         st.session_state.history = []
         st.session_state.saved = []
+        st.session_state.last_result = None
         st.rerun()
     st.markdown("---")
     st.markdown(
@@ -577,13 +772,13 @@ if selected_page == "Dashboard":
         st.markdown(
             f'<div class="metric-card"><div class="muted">Recent activities</div>'
             f'<div style="font-size:30px;font-weight:800">{len(st.session_state.history)}</div>'
-            f'<div class="muted">This session</div></div>', unsafe_allow_html=True
+            f'<div class="muted">Synced with account</div></div>', unsafe_allow_html=True
         )
     with c2:
         st.markdown(
             f'<div class="metric-card"><div class="muted">Saved solutions</div>'
             f'<div style="font-size:30px;font-weight:800">{len(st.session_state.saved)}</div>'
-            f'<div class="muted">This session</div></div>', unsafe_allow_html=True
+            f'<div class="muted">Synced with account</div></div>', unsafe_allow_html=True
         )
     with c3:
         st.markdown(
@@ -633,8 +828,9 @@ if selected_page == "Dashboard":
                 "Concept Explainer": CONCEPT_PROMPT,
             }
             run_ai_form(
-                quick_mode, prompt_map[quick_mode], quick_question, "quick_answer"
+                supabase_client, quick_mode, prompt_map[quick_mode], quick_question, "quick_answer"
             )
+    render_last_result_if_matching(supabase_client, quick_mode)
 
 
 # ------------------------ Math Solver ----------------------
@@ -662,16 +858,20 @@ elif selected_page == "AI Math Solver":
             with st.spinner("Working through the mathematics..."):
                 try:
                     answer = call_ai(MATH_PROMPT, full_question)
-                    add_history("AI Math Solver", full_question, answer)
-                    render_answer(answer, "math")
+                    entry = add_history(supabase_client, "AI Math Solver", full_question, answer)
                     verification = verify_equation(math_question)
-                    if verification:
-                        with st.expander("SymPy symbolic verification"):
-                            st.code(verification)
-                    else:
-                        st.info("Automatic SymPy verification was not available for this input. The AI explanation is not a symbolic proof.")
+                    store_last_result(
+                        module="AI Math Solver",
+                        question=full_question,
+                        answer=answer,
+                        log_id=entry.get("id"),
+                        key="math",
+                        verification=verification,
+                        show_sympy_note=(verification is None),
+                    )
                 except RuntimeError as error:
                     st.error(str(error))
+    render_last_result_if_matching(supabase_client, "AI Math Solver")
 
 
 # --------------------- Programming Tutor -------------------
@@ -696,7 +896,8 @@ elif selected_page == "Programming Tutor":
             f"Language: {language}\nTask: {task}\nStudent level: {level}\n\n"
             f"Student request/code:\n{programming_input}"
         )
-        run_ai_form("Programming Tutor", PROGRAMMING_PROMPT, user_prompt, "programming", 2600)
+        run_ai_form(supabase_client, "Programming Tutor", PROGRAMMING_PROMPT, user_prompt, "programming", 2600)
+    render_last_result_if_matching(supabase_client, "Programming Tutor")
 
 
 # ---------------------- Practice Generator ------------------
@@ -713,14 +914,16 @@ elif selected_page == "Practice Generator":
         ["Multiple-choice questions", "Short questions", "Numerical problems",
          "Programming exercises", "Conceptual questions"],
     )
-    difficulty = st.select_slider("Difficulty", options=["Beginner", "Intermediate", "Advanced"])
-    count = st.slider("Number of questions", min_value=3, max_value=10, value=5)
+    difficulty = st.select_slider("Difficulty level", options=["Easy", "Medium", "Hard"])
+    num_questions = st.slider("Number of questions", min_value=1, max_value=10, value=5)
     if st.button("Generate practice set", key="practice_submit", use_container_width=True):
-        practice_request = (
-            f"Subject: {subject}\nTopic: {practice_topic}\nQuestion type: {question_type}\n"
-            f"Difficulty: {difficulty}\nNumber of questions: exactly {count}."
+        user_prompt = (
+            f"Subject: {subject}\nTopic: {practice_topic or 'General'}\n"
+            f"Question type: {question_type}\nDifficulty: {difficulty}\n"
+            f"Number of questions: {num_questions}"
         )
-        run_ai_form("Practice Generator", PRACTICE_PROMPT, practice_request, "practice", 3000)
+        run_ai_form(supabase_client, "Practice Generator", PRACTICE_PROMPT, user_prompt, "practice", 2600)
+    render_last_result_if_matching(supabase_client, "Practice Generator")
 
 
 # ----------------------- Concept Explainer ------------------
@@ -743,13 +946,14 @@ elif selected_page == "Concept Explainer":
             f"Topic: {concept}\nSubject: {concept_subject}\nLevel: {concept_level}\n"
             f"Additional request: {context or 'None'}"
         )
-        run_ai_form("Concept Explainer", CONCEPT_PROMPT, concept_request, "concept", 2600)
+        run_ai_form(supabase_client, "Concept Explainer", CONCEPT_PROMPT, concept_request, "concept", 2600)
+    render_last_result_if_matching(supabase_client, "Concept Explainer")
 
 
 # ------------------------- Study History --------------------
 elif selected_page == "Study History":
     st.markdown('<div class="section-title">📚 Your study history</div>', unsafe_allow_html=True)
-    st.caption("This history is stored in the current Streamlit session only. It is not permanent storage.")
+    st.caption("Your study logs and saved solutions are synced with your Supabase account.")
     tab_recent, tab_saved = st.tabs(["Recent activity", "Saved solutions"])
     with tab_recent:
         if not st.session_state.history:
@@ -761,22 +965,34 @@ elif selected_page == "Study History":
                 st.markdown("**SolveMate AI response**")
                 render_answer(
                     item["answer"],
-                    f"history_{i}"
+                    f"history_{i}",
+                    sb=supabase_client,
+                    log_id=item.get("id"),
+                    module=item.get("module", "Study"),
+                    question=item.get("question", ""),
                 )
     with tab_saved:
         if not st.session_state.saved:
-            st.info("You haven't saved any solutions in this session yet.")
-        for i, saved_answer in enumerate(st.session_state.saved):
+            st.info("You haven't saved any solutions yet.")
+        for i, saved_item in enumerate(st.session_state.saved):
+            saved_answer = saved_item["answer"] if isinstance(saved_item, dict) else saved_item
+            saved_id = saved_item.get("id") if isinstance(saved_item, dict) else None
+            saved_module = saved_item.get("module", "Study") if isinstance(saved_item, dict) else "Study"
+            saved_question = saved_item.get("question", "") if isinstance(saved_item, dict) else ""
             with st.expander(f"Saved solution {i + 1}"):
                 render_answer(
                     saved_answer,
-                    f"saved_{i}"
+                    f"saved_{i}",
+                    sb=supabase_client,
+                    log_id=saved_id,
+                    module=saved_module,
+                    question=saved_question,
                 )
 
 # --------------------------- Footer --------------------------
 st.markdown("---")
 st.markdown(
     '<p class="small-note" style="text-align:center;">SolveMate AI · Learn with clarity. '
-    'Practice with confidence. · Session data is temporary.</p>',
+    'Practice with confidence. · Account history synced with Supabase.</p>',
     unsafe_allow_html=True,
 )
