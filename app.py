@@ -408,6 +408,12 @@ def render_auth_screen(sb: Client | None):
                 except Exception as exc:
                     st.error(f"Login error: {exc}")
 
+        with st.expander("Forgot password?"):
+            st.caption(
+                "Password reset via email will be added in a future update. "
+                "For now, you can sign up with another email if needed."
+            )
+
     with tab_signup:
         with st.form("signup_form"):
             new_email = st.text_input("Email", key="signup_email", placeholder="student@example.com")
@@ -443,8 +449,10 @@ def render_auth_screen(sb: Client | None):
                         st.error("Sign up complete nahi ho saka.")
                 except Exception as exc:
                     st.error(f"Sign up error: {exc}")
-
-
+                    
+                    
+                    
+                    
 # --------------------- Safe SymPy helper ---------------------
 _ALLOWED_BINOPS = {
     ast.Add: operator.add,
