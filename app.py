@@ -14,7 +14,6 @@ from supabase import Client, create_client
 # ============================================================
 
 
-
 # ================ CSS STYLING ===============================
 st.markdown(
     """
@@ -269,8 +268,8 @@ def save_study_log(
             .execute()
         )
         return res.data[0] if res.data else None
-    except Exception as exc:
-        st.warning(f"Supabase DB error: {exc}")
+    except Exception:
+        st.warning("Unable to sync study activity with the database right now.")
         return None
 
 
@@ -297,18 +296,20 @@ def set_log_saved_status(sb: Client | None, log_id: str | None, is_saved: bool) 
     try:
         sb.table("study_logs").update({"is_saved": is_saved}).eq("id", log_id).execute()
         return True
-    except Exception as exc:
-        st.warning(f"Supabase update error: {exc}")
+    except Exception:
+        st.warning("Unable to update saved status in the database right now.")
         return False
 
 
-def clear_user_study_logs(sb: Client | None, user_id: str | None):
+def clear_user_study_logs(sb: Client | None, user_id: str | None) -> bool:
     if sb is None or not user_id:
-        return
+        return False
     try:
         sb.table("study_logs").delete().eq("user_id", user_id).execute()
+        return True
     except Exception:
-        pass
+        st.warning("Unable to clear saved study history from the database right now.")
+        return False
 
 
 def get_client():
@@ -346,6 +347,8 @@ def call_ai(system_prompt: str, user_prompt: str, max_tokens: int = 2200):
         if not content or not content.strip():
             raise RuntimeError("The AI returned an empty response. Please try again.")
         return content.strip()
+    except RuntimeError:
+        raise
     except Exception as exc:
         message = str(exc).lower()
         if "rate_limit" in message or "429" in message:
@@ -375,8 +378,8 @@ def render_auth_screen(sb: Client | None):
 
     if sb is None:
         st.error(
-            "Supabase credentials missing hain. `.streamlit/secrets.toml` mein "
-            "`SUPABASE_URL` aur `SUPABASE_KEY` check karein."
+            "Supabase configuration is missing. Please verify SUPABASE_URL and SUPABASE_KEY "
+            "in your Streamlit secrets or environment variables."
         )
         return
 
@@ -390,7 +393,7 @@ def render_auth_screen(sb: Client | None):
 
         if submitted:
             if not email.strip() or not password.strip():
-                st.warning("Email aur password dono enter karein.")
+                st.warning("Please enter both email and password.")
             else:
                 try:
                     res = sb.auth.sign_in_with_password(
@@ -401,10 +404,10 @@ def render_auth_screen(sb: Client | None):
                         st.session_state.supabase_session = res.session
                         st.session_state.db_loaded_for = None
                         st.session_state.last_result = None
-                        st.success("Successfully logged in!")
+                        st.success("Successfully logged in.")
                         st.rerun()
                     else:
-                        st.error("Login fail ho gaya. Credentials check karein.")
+                        st.error("Unable to sign in. Please check your credentials and try again.")
                 except Exception as exc:
                     st.error(f"Login error: {exc}")
 
@@ -427,7 +430,7 @@ def render_auth_screen(sb: Client | None):
 
         if signup_submitted:
             if not new_email.strip() or len(new_password) < 6:
-                st.warning("Valid email aur kam az kam 6 characters ka password enter karein.")
+                st.warning("Please enter a valid email address and a password of at least 6 characters.")
             else:
                 try:
                     res = sb.auth.sign_up(
@@ -438,21 +441,19 @@ def render_auth_screen(sb: Client | None):
                         st.session_state.supabase_session = res.session
                         st.session_state.db_loaded_for = None
                         st.session_state.last_result = None
-                        st.success("Account ban gaya aur aap login ho gaye hain!")
+                        st.success("Account created and signed in.")
                         st.rerun()
                     elif res and res.user:
                         st.info(
-                            "Account create ho gaya hai. Agar Supabase mein email confirmation on hai "
-                            "toh inbox check kar ke email verify karein, phir Login tab se sign in karein."
+                            "Your account has been created. If email confirmation is enabled, "
+                            "please verify your email from your inbox and then sign in on the Login tab."
                         )
                     else:
-                        st.error("Sign up complete nahi ho saka.")
+                        st.error("Unable to complete sign up. Please try again.")
                 except Exception as exc:
                     st.error(f"Sign up error: {exc}")
-                    
-                    
-                    
-                    
+
+
 # --------------------- Safe SymPy helper ---------------------
 _ALLOWED_BINOPS = {
     ast.Add: operator.add,
@@ -588,7 +589,7 @@ QUALITY REQUIREMENTS:
 2. Ensure every question is relevant to the topic.
 3. Avoid ambiguous wording.
 4. Check numerical answers carefully.
-5. For MCQs, provide exactly four options.
+5. For MCQs, provide four options.
 6. Ensure one correct answer per MCQ.
 7. Keep the answer key separate from the questions.
 8. Explain why each correct answer is correct.
@@ -840,11 +841,11 @@ with st.sidebar:
     st.caption(f"📚 {len(st.session_state.history)} recent activities")
     st.caption(f"⭐ {len(st.session_state.saved)} saved solutions")
     if st.button("Clear session history", use_container_width=True):
-        clear_user_study_logs(supabase_client, get_user_id())
-        st.session_state.history = []
-        st.session_state.saved = []
-        st.session_state.last_result = None
-        st.rerun()
+        if clear_user_study_logs(supabase_client, get_user_id()):
+            st.session_state.history = []
+            st.session_state.saved = []
+            st.session_state.last_result = None
+            st.rerun()
     st.markdown("---")
     st.markdown(
         '<p class="small-note">AI can make mistakes. Verify important academic work '
@@ -922,7 +923,7 @@ if selected_page == "Dashboard":
     )
     if st.button("Start learning →", key="quick_submit", use_container_width=True):
         if not quick_question.strip():
-            st.warning("Enter a question first.")
+            st.warning("Please enter a question first.")
         else:
             prompt_map = {
                 "AI Math Solver": MATH_PROMPT,
@@ -994,11 +995,14 @@ elif selected_page == "Programming Tutor":
     )
     level = st.select_slider("Your experience level", options=["Beginner", "Intermediate", "Advanced"])
     if st.button("Ask programming tutor", key="programming_submit", use_container_width=True):
-        user_prompt = (
-            f"Language: {language}\nTask: {task}\nStudent level: {level}\n\n"
-            f"Student request/code:\n{programming_input}"
-        )
-        run_ai_form(supabase_client, "Programming Tutor", PROGRAMMING_PROMPT, user_prompt, "programming", 2600)
+        if not programming_input.strip():
+            st.warning("Please describe your task or paste your code first.")
+        else:
+            user_prompt = (
+                f"Language: {language}\nTask: {task}\nStudent level: {level}\n\n"
+                f"Student request/code:\n{programming_input}"
+            )
+            run_ai_form(supabase_client, "Programming Tutor", PROGRAMMING_PROMPT, user_prompt, "programming", 2600)
     render_last_result_if_matching(supabase_client, "Programming Tutor")
 
 
@@ -1020,7 +1024,7 @@ elif selected_page == "Practice Generator":
     num_questions = st.slider("Number of questions", min_value=1, max_value=10, value=5)
     if st.button("Generate practice set", key="practice_submit", use_container_width=True):
         user_prompt = (
-            f"Subject: {subject}\nTopic: {practice_topic or 'General'}\n"
+            f"Subject: {subject}\nTopic: {practice_topic.strip() or 'General'}\n"
             f"Question type: {question_type}\nDifficulty: {difficulty}\n"
             f"Number of questions: {num_questions}"
         )
@@ -1044,11 +1048,14 @@ elif selected_page == "Concept Explainer":
         height=90,
     )
     if st.button("Explain this concept", key="concept_submit", use_container_width=True):
-        concept_request = (
-            f"Topic: {concept}\nSubject: {concept_subject}\nLevel: {concept_level}\n"
-            f"Additional request: {context or 'None'}"
-        )
-        run_ai_form(supabase_client, "Concept Explainer", CONCEPT_PROMPT, concept_request, "concept", 2600)
+        if not concept.strip():
+            st.warning("Please enter a topic first.")
+        else:
+            concept_request = (
+                f"Topic: {concept.strip()}\nSubject: {concept_subject}\nLevel: {concept_level}\n"
+                f"Additional request: {context.strip() or 'None'}"
+            )
+            run_ai_form(supabase_client, "Concept Explainer", CONCEPT_PROMPT, concept_request, "concept", 2600)
     render_last_result_if_matching(supabase_client, "Concept Explainer")
 
 
