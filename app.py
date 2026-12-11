@@ -13,14 +13,9 @@ from supabase import Client, create_client
 # SOLVEMATE AI | Streamlit application with Supabase Auth
 # ============================================================
 
-st.set_page_config(
-    page_title="SolveMate AI",
-    page_icon="🧠",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
 
-# ------------------------- Styling --------------------------
+
+# ================ CSS STYLING ===============================
 st.markdown(
     """
     <style>
@@ -31,69 +26,168 @@ st.markdown(
     }
     .stApp {
         background:
-          radial-gradient(circle at 10% 0%, rgba(102, 70, 190, .18), transparent 30%),
-          radial-gradient(circle at 90% 10%, rgba(35, 104, 190, .13), transparent 27%),
-          #090D1B;
-        color: #F4F2FF;
+          radial-gradient(circle at 12% 4%, rgba(14, 165, 233, .16), transparent 34%),
+          radial-gradient(circle at 88% 8%, rgba(124, 88, 224, .20), transparent 32%),
+          linear-gradient(180deg, #090C1A 0%, #0C1022 100%);
+        color: #E6E3F8;
     }
-    [data-testid="stHeader"] { background: rgba(9,13,27,.75); }
+    [data-testid="stHeader"] {
+        background: rgba(9, 12, 26, .72);
+        backdrop-filter: blur(8px);
+    }
     [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #11152B 0%, #111026 100%);
-        border-right: 1px solid rgba(167,139,250,.16);
+        background: linear-gradient(180deg, #12162E 0%, #0F1025 100%);
+        border-right: 1px solid rgba(181, 157, 255, .18);
     }
-    [data-testid="stSidebar"] * { color: #EAE7FF; }
+    [data-testid="stSidebar"] * {
+        color: #E4E0FA;
+    }
     .hero {
-        padding: 30px 32px;
-        border-radius: 24px;
-        background: linear-gradient(120deg, rgba(91,58,170,.42), rgba(30,75,140,.28));
-        border: 1px solid rgba(181,157,255,.24);
-        box-shadow: 0 18px 55px rgba(0,0,0,.22);
-        margin-bottom: 22px;
+        position: relative;
+        padding: 32px 34px;
+        border-radius: 26px;
+        background: linear-gradient(125deg, rgba(103, 62, 198, .42), rgba(14, 165, 233, .22) 58%, rgba(22, 27, 54, .78));
+        border: 1px solid rgba(196, 176, 255, .28);
+        box-shadow: 0 20px 60px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .08);
+        margin-bottom: 24px;
     }
     .eyebrow {
-        color: #B9A5FF; font-size: 12px; font-weight: 800;
-        letter-spacing: 2px; text-transform: uppercase;
+        color: #7DD3FC;
+        font-size: 11.5px;
+        font-weight: 800;
+        letter-spacing: 2.2px;
+        text-transform: uppercase;
     }
-    .hero h1 { font-size: clamp(32px, 5vw, 48px); margin: 8px 0; color: #fff; }
-    .hero p { color: #D7D3F3; font-size: 15px; margin-bottom: 0; }
+    .hero h1 {
+        font-size: clamp(32px, 5vw, 48px);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        margin: 8px 0 10px;
+        color: #F5F3FF;
+    }
+    .hero p {
+        color: #D4D0F2;
+        font-size: 15.5px;
+        line-height: 1.6;
+        max-width: 72ch;
+        margin-bottom: 0;
+    }
     .metric-card, .feature-card, .panel {
-        background: linear-gradient(145deg, rgba(28,32,62,.94), rgba(19,23,45,.94));
-        border: 1px solid rgba(167,139,250,.17);
-        border-radius: 18px;
-        padding: 20px;
-        box-shadow: 0 12px 32px rgba(0,0,0,.16);
-        transition: transform .2s ease, border-color .2s ease;
+        background: linear-gradient(150deg, rgba(31, 36, 70, .92), rgba(18, 22, 44, .95));
+        border: 1px solid rgba(181, 157, 255, .18);
+        border-radius: 20px;
+        padding: 22px;
+        box-shadow: 0 14px 36px rgba(0, 0, 0, .20), inset 0 1px 0 rgba(255, 255, 255, .05);
+        transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease;
     }
-    .feature-card:hover { transform: translateY(-3px); border-color: rgba(167,139,250,.55); }
-    .feature-icon { font-size: 27px; }
-    .feature-title { font-size: 17px; font-weight: 750; margin: 8px 0 5px; color: #fff; }
-    .muted { color: #AAA8C8; font-size: 13px; line-height: 1.6; }
-    .section-title { font-size: 22px; font-weight: 800; margin: 12px 0 14px; color: #F8F7FF; }
+    .feature-card {
+        margin-bottom: 10px;
+    }
+    .feature-card:hover, .metric-card:hover {
+        transform: translateY(-3px);
+        border-color: rgba(125, 211, 252, .48);
+        box-shadow: 0 18px 42px rgba(14, 165, 233, .16);
+    }
+    .feature-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 46px;
+        height: 46px;
+        border-radius: 13px;
+        font-size: 24px;
+        background: rgba(14, 165, 233, .14);
+        border: 1px solid rgba(125, 211, 252, .25);
+    }
+    .feature-title {
+        font-size: 17.5px;
+        font-weight: 750;
+        margin: 12px 0 6px;
+        color: #F4F2FF;
+    }
+    .muted {
+        color: #ABA8CC;
+        font-size: 13.5px;
+        line-height: 1.6;
+    }
+    .section-title {
+        font-size: 21px;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+        margin: 18px 0 14px;
+        color: #ECE9FC;
+    }
     .stButton > button {
-        border-radius: 12px; border: 1px solid rgba(167,139,250,.30);
-        background: linear-gradient(110deg, #7652D6, #416DD5);
-        color: white; font-weight: 700; min-height: 43px;
-        transition: all .2s ease;
+        border-radius: 12px !important;
+        border: 1px solid rgba(94, 234, 212, .38) !important;
+        background: linear-gradient(115deg, #0EA5E9 0%, #10B981 100%) !important;
+        color: #F8FAFC !important;
+        font-weight: 700 !important;
+        min-height: 44px !important;
+        transition: all .2s ease !important;
     }
     .stButton > button:hover {
-        border-color: #C4B5FD; box-shadow: 0 7px 22px rgba(111,76,210,.28);
-        transform: translateY(-1px); color: white;
+        border-color: #99F6E4 !important;
+        box-shadow: 0 8px 24px rgba(14, 165, 233, .35) !important;
+        transform: translateY(-1px) !important;
+        color: #FFFFFF !important;
     }
     .stTextArea textarea, .stTextInput input, .stSelectbox div[data-baseweb="select"] {
-        background: #141A32 !important; color: #F5F3FF !important;
-        border-color: rgba(167,139,250,.25) !important; border-radius: 12px !important;
+        background: #141B35 !important;
+        color: #E9E6FA !important;
+        border-color: rgba(181, 157, 255, .26) !important;
+        border-radius: 12px !important;
     }
-    div[data-testid="stMarkdownContainer"] p { color: #E7E5F5; }
+    .stTextArea textarea::placeholder, .stTextInput input::placeholder {
+        color: #9692BE !important;
+        opacity: 1 !important;
+    }
+    .stTextArea textarea:focus, .stTextInput input:focus {
+        border-color: #7DD3FC !important;
+        box-shadow: 0 0 0 2px rgba(14, 165, 233, .22) !important;
+    }
+    div[data-testid="stAlert"],
+    div[data-baseweb="notification"],
+    div[data-baseweb="notification"] > div {
+        background: rgba(20, 29, 56, 0.92) !important;
+        color: #D8E6F8 !important;
+        border: 1px solid rgba(125, 211, 252, 0.30) !important;
+        border-radius: 14px !important;
+    }
+    div[data-testid="stAlert"] p,
+    div[data-baseweb="notification"] p,
+    div[data-testid="stAlert"] span,
+    div[data-baseweb="notification"] span {
+        color: #D8E6F8 !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] {
+        color: #7DD3FC !important;
+        border-bottom-color: #10B981 !important;
+    }
+    div[data-testid="stMarkdownContainer"] p {
+        color: #DFDCF3;
+        line-height: 1.65;
+    }
     div[data-testid="stExpander"] {
-        border: 1px solid rgba(167,139,250,.18);
-        border-radius: 14px; background: rgba(20,25,48,.72);
+        border: 1px solid rgba(181, 157, 255, .20);
+        border-radius: 15px;
+        background: rgba(20, 26, 50, .78);
     }
-    .small-note { color: #9997B7; font-size: 12px; }
-    hr { border-color: rgba(167,139,250,.15); }
+    .small-note {
+        color: #9895B8;
+        font-size: 12px;
+        line-height: 1.5;
+    }
+    hr, [data-testid="stDivider"] hr {
+        border: none !important;
+        height: 1px !important;
+        background: linear-gradient(90deg, transparent, rgba(167, 139, 250, .28), rgba(125, 211, 252, .22), transparent) !important;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
+
 
 # --------------------- Session state ------------------------
 if "history" not in st.session_state:
